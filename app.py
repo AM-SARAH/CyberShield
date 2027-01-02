@@ -1,62 +1,6 @@
 from report_generator import generate_report
+from analyzer import analyze_url
 
-def analyze_url(url):
-
-    from urllib.parse import urlsplit
-    import ipaddress
-    
-
-    findings = []
-    score = 0
-
-    try:
-        parsed = urlsplit(url.strip())
-
-        if parsed.scheme not in ("http", "https"):
-            return None, ["Only HTTP and HTTPS URLs are supported."], 0
-
-        if not parsed.hostname:
-            return None, ["Missing hostname."], 0
-
-        if parsed.username or parsed.password:
-            findings.append("URL contains embedded credentials.")
-            score += 30
-
-        hostname = parsed.hostname.lower()
-
-        if parsed.scheme == "http":
-            findings.append("Connection does not use HTTPS.")
-            score += 20
-
-        if len(url) > 100:
-            findings.append("Unusually long URL.")
-            score += 10
-
-        if hostname.count(".") > 3:
-            findings.append("Many hostname subdomains.")
-            score += 15
-
-        try:
-            ipaddress.ip_address(hostname)
-            findings.append("IP address used instead of a domain.")
-            score += 25
-        except ValueError:
-            pass
-
-        if "xn--" in hostname:
-            findings.append("Internationalised domain label detected.")
-            score += 20
-
-        if hostname.count("-") >= 3:
-            findings.append("Hostname contains several hyphens.")
-            score += 10
-
-        score = min(score, 100)
-
-        return hostname, findings, score
-
-    except ValueError:
-        return None, ["URL parsing failed."], 0
 
 import streamlit as st
 import re
@@ -87,19 +31,63 @@ st.write(
 st.divider()
 
 # Dashboard metrics
-col1, col2, col3 = st.columns(3)
+total_scans = len(st.session_state.history)
 
-col1.metric("Total URL scans", len(st.session_state.history))
-col2.metric("Security modules", "3")
-col3.metric("Version", "0.3")
+high_risk = sum(
+    1 for scan in st.session_state.history
+    if scan["risk"] == "High"
+)
 
+medium_risk = sum(
+    1 for scan in st.session_state.history
+    if scan["risk"] == "Medium"
+)
+
+low_risk = sum(
+    1 for scan in st.session_state.history
+    if scan["risk"] == "Low"
+)
+
+average_score = (
+    sum(scan["score"] for scan in st.session_state.history) / total_scans
+    if total_scans else 0
+)
+
+col1, col2, col3, col4 = st.columns(4)
+
+col1.metric("Total URL Scans", total_scans)
+col2.metric("High Risk", high_risk)
+col3.metric("Medium Risk", medium_risk)
+col4.metric("Average Risk Score", f"{average_score:.1f}/100")
 st.divider()
 
-tab1, tab2, tab3, tab4 = st.tabs([
-    "🔎 URL Risk Analyzer",
-    "🔐 Password Checker",
-    "📚 Cyber Awareness",
-    "📊 Scan History"
+# Security Risk Distribution
+st.subheader("Security Risk Distribution")
+
+if total_scans > 0:
+    risk_data = {
+        "Risk Level": ["Low", "Medium", "High"],
+        "Number of Scans": [
+            low_risk,
+            medium_risk,
+            high_risk
+        ]
+    }
+
+    st.bar_chart(
+        risk_data,
+        x="Risk Level",
+        y="Number of Scans"
+    )
+else:
+    st.info("Analyse URLs to generate security analytics.")
+
+st.divider()
+tab1, tab2, tab3,tab4 = st.tabs([
+    "URL Analyzer",
+    "Password Checker",
+    "Cyber Awareness",
+    "Scan History"
 ])
 
 # URL ANALYZER
@@ -120,75 +108,13 @@ with tab1:
                 parsed = urlparse(url.strip())
 
                 if (
-                    parsed.scheme not in ["http", "https"]
-                    or not parsed.hostname
-                    or parsed.username is not None
-                    or parsed.password is not None
-                ):
+    parsed.scheme not in ["http", "https"]
+    or not parsed.hostname
+):
                     st.error("Invalid or unsupported URL format.")
 
                 else:
-                    hostname = parsed.hostname.lower()
-                    findings = []
-                    score = 0
-
-                    if parsed.scheme == "http":
-                        findings.append(
-                            "Connection does not use HTTPS."
-                        )
-                        score += 20
-
-                    if len(url) > 100:
-                        findings.append(
-                            "URL is unusually long."
-                        )
-                        score += 10
-
-                    if hostname.count(".") > 3:
-                        findings.append(
-                            "Hostname contains many subdomains."
-                        )
-                        score += 15
-
-                    try:
-                        ip_address(hostname)
-                        findings.append(
-                            "Website uses an IP address instead of a domain."
-                        )
-                        score += 25
-                    except ValueError:
-                        pass
-
-                    if "xn--" in hostname:
-                        findings.append(
-                            "Hostname contains an internationalised domain label."
-                        )
-                        score += 20
-
-                    if any(
-                        word in (hostname + parsed.path).lower()
-                        for word in [
-                            "login", "verify", "account",
-                            "update", "password"
-                        ]
-                    ):
-                        findings.append(
-                            "URL contains sensitive account-related keywords."
-                        )
-                        score += 15
-
-                    if hostname in [
-                        "bit.ly",
-                        "tinyurl.com",
-                        "t.co",
-                        "is.gd"
-                    ]:
-                        findings.append(
-                            "URL uses a known shortening service."
-                        )
-                        score += 15
-
-                    score = min(score, 100)
+                    hostname, findings, score = analyze_url(url)
 
                     if score >= 50:
                         level = "High"
@@ -200,8 +126,18 @@ with tab1:
                     st.subheader("Analysis Results")
                     st.write("**Domain:**", hostname)
 
-                    st.metric("Risk score", f"{score}/100")
-                    st.write(f"Risk classification: **{level}**")
+                    st.metric("Overall Risk Score", f"{score}/100")
+                    st.progress(score / 100)
+                    st.subheader(f"Risk Classification: {level}")    
+                    if score >= 50:
+                        level = "High"
+                    elif score >= 20:
+                        level = "Medium"
+                    else:
+                        level = "Low"
+
+                
+                    
                     st.caption(
     "Risk guide: Low (0–19): Few warning indicators. "
     "Medium (20–49): Some warning indicators. "
@@ -216,14 +152,34 @@ with tab1:
                         st.success("Few warning signs detected.")
 
                     if findings:
-                        st.write("### Detected indicators")
+                        st.write("### Detected Security Indicators")
+
+                        indicator_points = {
+                            "Connection does not use HTTPS.": 20,
+                            "Unusually long URL.": 10,
+                            "Many hostname subdomains.": 15,
+                            "IP address used instead of a domain.": 25,
+                            "Internationalised domain label detected.": 20,
+                            "Hostname contains several hyphens.": 10,
+                            "URL contains sensitive account-related keywords.": 15,
+                            "URL uses a known shortening service.": 15,
+                            "URL contains embedded credentials.": 30
+                        }
+
                         for finding in findings:
-                            st.write("⚠️", finding)
-                            st.caption("HTTP does not encrypt the connection, so information exchanged may be exposed." if finding == "Connection does not use HTTPS." else "Review this indicator carefully before trusting the website.")
+                            points = indicator_points.get(finding, 0)
+
+                            col1, col2 = st.columns([4, 1])
+                            col1.warning(finding)
+                            col2.metric("Points", f"+{points}")
+
+                            st.caption(
+                                "This is a heuristic warning indicator, "
+                                "not proof that the website is malicious."
+                            )
                     else:
-                        st.write(
-                            "No warning indicators were detected "
-                            "by these basic checks."
+                        st.success(
+                            "No warning indicators detected by these checks."
                         )
 
                     st.session_state.history.append({
